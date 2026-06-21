@@ -211,6 +211,24 @@ body{font-family:'Pretendard',-apple-system,BlinkMacSystemFont,sans-serif;
 .arc-empty p{font-size:12.5px;line-height:1.6;}
 .modal-foot{padding:12px 20px 16px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-end;}
 </style>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+<style>
+.sync-statwrap{padding:12px 20px 4px;font-size:12.5px;color:var(--text-dim);font-weight:600;}
+.sync-status{font-weight:700;color:var(--text-dim);}
+.sync-status.ok{color:var(--green);}
+.sync-status.warn{color:var(--gold-soft);}
+.sync-sec{padding:8px 20px 4px;}
+.sync-lbl{font-size:11.5px;color:var(--gold-soft);font-weight:700;margin-bottom:6px;}
+.sync-row{display:flex;gap:7px;}
+.sync-row input{flex:1;min-width:0;background:rgba(10,20,40,0.6);border:1px solid var(--line);border-radius:10px;padding:9px 11px;color:var(--text);font-size:12.5px;font-family:inherit;}
+.sync-row input:focus{outline:none;border-color:var(--gold-dim);}
+#fbCfgInput{width:100%;background:rgba(10,20,40,0.6);border:1px solid var(--line);border-radius:10px;padding:9px 11px;color:var(--text);font-size:11.5px;font-family:inherit;resize:vertical;}
+#fbCfgInput:focus{outline:none;border-color:var(--gold-dim);}
+.sync-div{text-align:center;font-size:10.5px;color:var(--text-faint);font-weight:600;padding:12px 20px 2px;border-top:1px solid var(--line);margin-top:8px;}
+.sync-sec input::placeholder,#fbCfgInput::placeholder{color:var(--text-faint);}
+</style>
 <meta name="theme-color" content="#0f1d3a">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -263,6 +281,7 @@ body{font-family:'Pretendard',-apple-system,BlinkMacSystemFont,sans-serif;
     <div class="foot-actions">
       <button class="foot-btn" id="alarmBtn" title="알람 센터 (반복 알람·알림 설정)">🔔 알람</button>
       <button class="foot-btn accent" id="archiveBtn" title="완료 이력 보관함">📚 이력 <span id="arcCount">0</span></button>
+      <button class="foot-btn" id="syncBtn" title="클라우드 동기화 (PC↔휴대폰)">☁️ 동기화</button>
       <button class="foot-btn" id="exportBtn" title="전체 백업 저장">백업</button>
       <button class="foot-btn" id="importBtn" title="백업 불러오기">복원</button>
       <button class="foot-btn" id="clearBtn" title="완료 항목을 목록에서 비움(이력은 보관)">완료 비움</button>
@@ -330,6 +349,29 @@ body{font-family:'Pretendard',-apple-system,BlinkMacSystemFont,sans-serif;
   </div>
 </div>
 
+<!-- Cloud Sync Modal -->
+<div class="overlay" id="syncOverlay">
+  <div class="modal" style="max-width:400px;">
+    <div class="modal-head"><h2>☁️ 클라우드 <span class="em">동기화</span></h2><button class="modal-close" id="syncClose">×</button></div>
+    <div class="sync-statwrap">상태: <span class="sync-status" id="syncStatus">미연결</span></div>
+    <div class="sync-sec">
+      <div class="sync-lbl">휴대폰 등 다른 기기 설정 (간편)</div>
+      <div class="sync-row"><input type="text" id="cfgPasteInput" placeholder="다른 기기에서 복사한 설정 코드 붙여넣기" autocomplete="off"><button class="foot-btn" id="cfgImportBtn">적용</button></div>
+    </div>
+    <div class="sync-div">또는 — 처음 설정 (주로 PC에서)</div>
+    <div class="sync-sec">
+      <div class="sync-lbl">① Firebase 설정 붙여넣기</div>
+      <textarea id="fbCfgInput" rows="4" placeholder="Firebase 콘솔의 firebaseConfig (apiKey, projectId 등) 전체를 그대로 붙여넣기" autocomplete="off"></textarea>
+      <div class="sync-lbl" style="margin-top:10px;">② 동기화 코드 (양쪽 기기에 똑같이)</div>
+      <div class="sync-row"><input type="text" id="syncCodeInput" placeholder="예: ecoman-2026-mycode" autocomplete="off"><button class="foot-btn accent" id="syncConnectBtn">연결</button></div>
+    </div>
+    <div class="modal-foot" style="justify-content:space-between;">
+      <button class="foot-btn" id="cfgExportBtn" title="이 기기 설정을 다른 기기로">📋 설정 코드 복사</button>
+      <button class="foot-btn" id="syncDisconnectBtn">연결 해제</button>
+    </div>
+  </div>
+</div>
+
 <input type="file" id="fileInput" accept=".json" style="display:none">
 <div class="toast" id="toast"></div>
 
@@ -343,15 +385,85 @@ body{font-family:'Pretendard',-apple-system,BlinkMacSystemFont,sans-serif;
   const quotes=["작은 실행이 모여 1,000억의 길을 만듭니다.","오늘의 5건이 내일의 80건으로 이어집니다.","준비된 컨설턴트에게 시장은 반드시 응답합니다.","꾸준함은 가장 강력한 전략입니다.","한 걸음씩, 그러나 멈추지 않고.","기록하는 사람이 결국 성취합니다.","방향이 옳다면 속도는 문제되지 않습니다."];
 
   function load(){try{tasks=JSON.parse(localStorage.getItem(KEY))||[];}catch(e){tasks=[];}try{archive=JSON.parse(localStorage.getItem(AKEY))||[];}catch(e){archive=[];}try{cats=JSON.parse(localStorage.getItem(CKEY));}catch(e){cats=null;}if(!Array.isArray(cats)||!cats.length)cats=["정책자금","HR프로그램","GA영업","투자","개인","기타"];try{repeats=JSON.parse(localStorage.getItem(RKEY));}catch(e){repeats=null;}if(!Array.isArray(repeats))repeats=[{id:uid(),label:"스트레칭·휴식",intervalMin:60,win:true,startH:9,endH:18,enabled:false,lastFired:0}];repeats.forEach(r=>{if(r.enabled)r.lastFired=Date.now();});}
-  function saveRepeats(){try{localStorage.setItem(RKEY,JSON.stringify(repeats));}catch(e){}}
-  function saveCats(){try{localStorage.setItem(CKEY,JSON.stringify(cats));}catch(e){toast("분류 저장 오류");}}
+  function saveRepeats(){try{localStorage.setItem(RKEY,JSON.stringify(repeats));}catch(e){}cloudPush();}
+  function saveCats(){try{localStorage.setItem(CKEY,JSON.stringify(cats));}catch(e){toast("분류 저장 오류");}cloudPush();}
   function populateCatSelect(){const sel=$("catSel");const cur=(sel.value&&cats.includes(sel.value))?sel.value:cats[0];sel.innerHTML=cats.map(c=>`<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("")+`<option value="__edit__">⚙ 분류 편집…</option>`;sel.value=cur;}
   function openCatMgr(){renderCatMgr();$("catOverlay").classList.add("open");}
   function closeCatMgr(){$("catOverlay").classList.remove("open");}
   function renderCatMgr(){$("catList").innerHTML=cats.map((c,i)=>`<li class="cat-row" data-i="${i}"><span class="cat-name" contenteditable="true" spellcheck="false">${escapeHtml(c)}</span><div class="cat-ops"><button class="cat-up" title="위로">▲</button><button class="cat-down" title="아래로">▼</button><button class="cat-del" title="삭제">×</button></div></li>`).join("");}
   function catAdd(){const inp=$("catNewInput");const v=inp.value.trim();if(!v){inp.focus();return;}if(cats.includes(v)){toast("이미 있는 분류입니다");return;}if(cats.length>=12){toast("분류는 최대 12개까지 가능합니다");return;}cats.push(v);saveCats();populateCatSelect();renderCatMgr();inp.value="";inp.focus();toast("'"+v+"' 추가됨");}
-  function save(){try{localStorage.setItem(KEY,JSON.stringify(tasks));}catch(e){toast("저장 공간 오류");}}
-  function saveArc(){try{localStorage.setItem(AKEY,JSON.stringify(archive));}catch(e){toast("이력 저장 오류");}}
+  function save(){try{localStorage.setItem(KEY,JSON.stringify(tasks));}catch(e){toast("저장 공간 오류");}cloudPush();}
+  function saveArc(){try{localStorage.setItem(AKEY,JSON.stringify(archive));}catch(e){toast("이력 저장 오류");}cloudPush();}
+  /* ===== Cloud Sync (Firebase Firestore) ===== */
+  let _db=null,_unsub=null,_docId=null,_applyingRemote=false,_pushTimer=null,_cloudOn=false;
+  function fbConfig(){try{return JSON.parse(localStorage.getItem("ecoman_fb_cfg")||"null");}catch(e){return null;}}
+  function syncCode(){return localStorage.getItem("ecoman_sync_code")||"";}
+  function setSyncStatus(s,cls){const el=$("syncStatus");if(el){el.textContent=s;el.className="sync-status "+(cls||"");}}
+  function parseFbConfig(text){function get(k){var re=new RegExp(k+"\\s*:\\s*[\"']([^\"']+)[\"']");var m=text.match(re);return m?m[1]:"";}var c={apiKey:get("apiKey"),authDomain:get("authDomain"),projectId:get("projectId"),storageBucket:get("storageBucket"),messagingSenderId:get("messagingSenderId"),appId:get("appId")};return (c.apiKey&&c.projectId)?c:null;}
+  async function sha256(str){if(window.crypto&&crypto.subtle){const buf=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(str));return Array.from(new Uint8Array(buf)).map(b=>b.toString(16).padStart(2,"0")).join("");}let h=0;for(let i=0;i<str.length;i++){h=(h*31+str.charCodeAt(i))>>>0;}return "f"+h.toString(16);}
+  async function cloudStart(){
+    const cfg=fbConfig(),code=syncCode();
+    if(typeof firebase==="undefined"){setSyncStatus("오프라인 (SDK 미로드)","warn");return;}
+    if(!cfg){setSyncStatus("Firebase 설정 필요","warn");return;}
+    if(!code){setSyncStatus("동기화 코드 필요","warn");return;}
+    try{
+      setSyncStatus("연결 중…","");
+      if(!firebase.apps.length)firebase.initializeApp(cfg);
+      await firebase.auth().signInAnonymously();
+      _db=firebase.firestore();_cloudOn=true;
+      _docId=await sha256("ecoman::"+code);
+      if(_unsub)_unsub();
+      _unsub=_db.collection("todos").doc(_docId).onSnapshot(snap=>{
+        if(!snap.exists){cloudPush(true);setSyncStatus("동기화됨 · 새 방 생성","ok");return;}
+        cloudPull(snap.data());setSyncStatus("동기화됨","ok");
+      },err=>{setSyncStatus("오류: "+(err.code||"규칙/권한 확인"),"warn");});
+      localStorage.setItem("ecoman_cloud_on","1");
+    }catch(e){setSyncStatus("오류: "+(e.code||e.message),"warn");}
+  }
+  function cloudStop(){if(_unsub){_unsub();_unsub=null;}_cloudOn=false;localStorage.setItem("ecoman_cloud_on","0");setSyncStatus("연결 해제됨","");toast("동기화를 해제했습니다");}
+  function cloudPull(d){
+    if(!d)return;
+    const localU=+(localStorage.getItem("ecoman_updatedAt")||0),remoteU=d.updatedAt||0;
+    if(remoteU<=localU)return;
+    _applyingRemote=true;
+    if(Array.isArray(d.tasks)){tasks=d.tasks;localStorage.setItem(KEY,JSON.stringify(tasks));}
+    if(Array.isArray(d.archive)){archive=d.archive;localStorage.setItem(AKEY,JSON.stringify(archive));}
+    if(Array.isArray(d.cats)&&d.cats.length){cats=d.cats;localStorage.setItem(CKEY,JSON.stringify(cats));}
+    if(Array.isArray(d.repeats)){repeats=d.repeats;localStorage.setItem(RKEY,JSON.stringify(repeats));}
+    localStorage.setItem("ecoman_updatedAt",String(remoteU));
+    _applyingRemote=false;
+    populateCatSelect();render();
+  }
+  function cloudPush(force){
+    if((!_cloudOn&&!force)||!_db||!_docId||_applyingRemote)return;
+    clearTimeout(_pushTimer);
+    _pushTimer=setTimeout(()=>{
+      const now=Date.now();localStorage.setItem("ecoman_updatedAt",String(now));
+      _db.collection("todos").doc(_docId).set({tasks,archive,cats,repeats,updatedAt:now}).then(()=>setSyncStatus("동기화됨","ok")).catch(()=>setSyncStatus("저장 오류","warn"));
+    },700);
+  }
+  function uiConnect(){
+    const cfgText=$("fbCfgInput").value.trim(),code=$("syncCodeInput").value.trim();
+    if(cfgText){const c=parseFbConfig(cfgText);if(!c){toast("Firebase 설정을 인식하지 못했습니다");return;}localStorage.setItem("ecoman_fb_cfg",JSON.stringify(c));$("fbCfgInput").value="";}
+    if(!fbConfig()){toast("Firebase 설정을 먼저 붙여넣으세요");return;}
+    if(!code){toast("동기화 코드를 입력하세요");return;}
+    localStorage.setItem("ecoman_sync_code",code);
+    cloudStart();toast("연결을 시도합니다…");
+  }
+  function uiExportCfg(){
+    const cfg=fbConfig(),code=syncCode();
+    if(!cfg||!code){toast("먼저 이 기기에서 연결을 완료하세요");return;}
+    const s=btoa(unescape(encodeURIComponent(JSON.stringify({c:cfg,code:code}))));
+    if(navigator.clipboard)navigator.clipboard.writeText(s).catch(()=>{});
+    $("cfgPasteInput").value=s;
+    toast("설정 코드 복사됨 · 다른 기기 상단 칸에 붙여넣기");
+  }
+  function uiImportCfg(){
+    const s=$("cfgPasteInput").value.trim();if(!s){toast("설정 코드를 붙여넣으세요");return;}
+    try{const o=JSON.parse(decodeURIComponent(escape(atob(s))));if(o&&o.c&&o.code){localStorage.setItem("ecoman_fb_cfg",JSON.stringify(o.c));localStorage.setItem("ecoman_sync_code",o.code);toast("설정을 가져왔습니다");cloudStart();}else toast("올바른 설정 코드가 아닙니다");}catch(e){toast("설정 코드를 해석할 수 없습니다");}
+  }
+  function openSync(){const code=syncCode(),cfg=fbConfig();if($("syncCodeInput"))$("syncCodeInput").value=code;if(cfg&&$("fbCfgInput"))$("fbCfgInput").placeholder="설정 저장됨 ✓ — 변경할 때만 다시 붙여넣기";if(!_cloudOn)setSyncStatus(cfg?(code?"미연결 (연결 누르기)":"동기화 코드 필요"):"Firebase 설정 필요","");$("syncOverlay").classList.add("open");}
+  function closeSync(){$("syncOverlay").classList.remove("open");}
 
   function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,6);}
   function todayStr(){const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");}
@@ -552,7 +664,14 @@ body{font-family:'Pretendard',-apple-system,BlinkMacSystemFont,sans-serif;
   $("catList").addEventListener("keydown",e=>{if(e.target.classList.contains("cat-name")&&e.key==="Enter"){e.preventDefault();e.target.blur();}});
   $("catList").addEventListener("focusout",e=>{const span=e.target.closest&&e.target.closest(".cat-name");if(!span)return;const li=span.closest(".cat-row");const i=+li.dataset.i;const v=span.textContent.trim();if(!v){span.textContent=cats[i];return;}if(cats.some((c,j)=>j!==i&&c===v)){toast("이미 있는 분류입니다");span.textContent=cats[i];return;}if(v!==cats[i]){cats[i]=v;saveCats();populateCatSelect();}});
   $("catList").addEventListener("click",e=>{const li=e.target.closest(".cat-row");if(!li)return;const i=+li.dataset.i;if(e.target.closest(".cat-del")){if(cats.length<=1){toast("분류는 최소 1개가 필요합니다");return;}if(confirm("'"+cats[i]+"' 분류를 삭제할까요?\n(이미 이 분류로 기록된 할 일·이력은 그대로 유지됩니다)")){cats.splice(i,1);saveCats();populateCatSelect();renderCatMgr();}}else if(e.target.closest(".cat-up")){if(i>0){const t=cats[i-1];cats[i-1]=cats[i];cats[i]=t;saveCats();populateCatSelect();renderCatMgr();}}else if(e.target.closest(".cat-down")){if(i<cats.length-1){const t=cats[i+1];cats[i+1]=cats[i];cats[i]=t;saveCats();populateCatSelect();renderCatMgr();}}});
-  document.addEventListener("keydown",e=>{if(e.key==="Escape"){closeArchive();closeCatMgr();closeAlarmCenter();}});
+  $("syncBtn").addEventListener("click",openSync);
+  $("syncClose").addEventListener("click",closeSync);
+  $("syncOverlay").addEventListener("click",e=>{if(e.target===$("syncOverlay"))closeSync();});
+  $("syncConnectBtn").addEventListener("click",uiConnect);
+  $("syncDisconnectBtn").addEventListener("click",cloudStop);
+  $("cfgExportBtn").addEventListener("click",uiExportCfg);
+  $("cfgImportBtn").addEventListener("click",uiImportCfg);
+  document.addEventListener("keydown",e=>{if(e.key==="Escape"){closeArchive();closeCatMgr();closeAlarmCenter();closeSync();}});
 
   load();
   populateCatSelect();
@@ -568,6 +687,7 @@ body{font-family:'Pretendard',-apple-system,BlinkMacSystemFont,sans-serif;
   document.addEventListener("click",()=>audioCtx(),{once:true});
   render();tick();setInterval(tick,1000*20);
   checkAlarms();checkRepeats();setInterval(()=>{checkAlarms();checkRepeats();},1000*15);
+  if(localStorage.getItem("ecoman_cloud_on")==="1")cloudStart();
 })();
 </script>
 <script>
